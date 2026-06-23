@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ArchGuard API (FastAPI)",
+      "runtimeExecutable": "/Users/abhinav/Desktop/EY Agent/archguard/.venv/bin/python3",
+      "runtimeArgs": ["-m", "uvicorn", "archguard.api.server:app", "--reload", "--host", "0.0.0.0", "--port", "8080"],
+      "port": 8080
+    },
+    {
+      "name": "ArchGuard Streamlit UI",
+      "runtimeExecutable": "/Users/abhinav/Desktop/EY Agent/archguard/.venv/bin/python3",
+      "runtimeArgs": ["-m", "streamlit", "run", "/Users/abhinav/Desktop/EY Agent/archguard/apps/streamlit_ui/app.py", "--server.port", "8501", "--server.headless", "true"],
+      "port": 8501
+    },
+    {
+      "name": "ArchGuard CLI (vulnerable fixture)",
+      "runtimeExecutable": "/Users/abhinav/Desktop/EY Agent/archguard/.venv/bin/python3",
+      "runtimeArgs": ["-m", "archguard.cli", "/Users/abhinav/Desktop/EY Agent/archguard/tests/fixtures/sample_vulnerable.drawio"],
+      "port": null
+    }
+  ]
+}

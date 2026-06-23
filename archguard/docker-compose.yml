@@ -1,0 +1,23 @@
+version: "3.9"
+
+services:
+  archguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ARCHGUARD_LOG_LEVEL=${ARCHGUARD_LOG_LEVEL:-WARNING}
+    volumes:
+      - ./diagrams:/diagrams:ro
+    command: ["python", "-m", "archguard.cli", "/diagrams/diagram.drawio"]
+
+  archguard-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+    command: ["uvicorn", "archguard.api:app", "--host", "0.0.0.0", "--port", "8080"]

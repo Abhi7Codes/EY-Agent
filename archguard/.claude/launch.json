@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ArchGuard API (FastAPI)",
+      "runtimeExecutable": "poetry",
+      "runtimeArgs": ["run", "uvicorn", "archguard.api.server:app", "--reload", "--host", "0.0.0.0", "--port", "8080"],
+      "port": 8080
+    },
+    {
+      "name": "ArchGuard Streamlit UI",
+      "runtimeExecutable": "poetry",
+      "runtimeArgs": ["run", "streamlit", "run", "apps/streamlit_ui/app.py", "--server.port", "8501"],
+      "port": 8501
+    },
+    {
+      "name": "ArchGuard CLI (vulnerable fixture)",
+      "runtimeExecutable": "poetry",
+      "runtimeArgs": ["run", "python", "-m", "archguard.cli", "tests/fixtures/sample_vulnerable.drawio"],
+      "port": null
+    }
+  ]
+}
