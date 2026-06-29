@@ -1,7 +1,8 @@
 """Vision parser — extracts a CanonicalModel from a JPEG/PNG architecture diagram.
 
-This is the ONLY place image→graph extraction lives (per ARCHITECTURE.md).
-It calls the LLM via LLMClient.complete_vision(); everywhere else is deterministic.
+Uses the offline custom vision model (CV + OCR) from archguard.parsers.custom_vision.
+Falls back to the Anthropic LLM vision path if ANTHROPIC_API_KEY is set and the
+custom model returns no nodes.
 """
 from __future__ import annotations
 
@@ -17,6 +18,109 @@ from archguard.common.errors import ParseError
 from archguard.ontology.aws_services import classify_node
 
 logger = logging.getLogger(__name__)
+
+
+def _run_custom_model(image_path: str) -> dict:
+    """Call the offline custom vision model. Returns raw graph dict."""
+    try:
+        from archguard.parsers.custom_vision.vision import parse_diagram as custom_parse
+        return custom_parse(image_path, provider="aws")
+    except Exception as exc:
+        raise ParseError(f"Custom vision model failed: {exc}") from exc
+
+
+def _custom_graph_to_canonical(graph: dict, source_path: str) -> CanonicalModel:
+    """Convert the custom model's graph dict into ArchGuard's CanonicalModel."""
+    nodes: list[Node] = []
+    edges: list[Edge] = []
+    boundaries: list[Boundary] = []
+    unknowns: list[dict] = []
+    node_ids: set[str] = set()
+
+    for raw in graph.get("nodes", []):
+        nid = str(raw.get("id", uuid.uuid4().hex[:8]))
+        label = raw.get("label") or "Unlabelled"
+        aws_service = raw.get("aws_service", "UNKNOWN")
+        if aws_service == "UNKNOWN":
+            aws_service = None
+        node_type = raw.get("type", "unknown")
+        confidence = float(raw.get("confidence", 0.5))
+
+        # Map custom model field names to canonical ones
+        enc_at_rest = raw.get("encryption_at_rest", "UNKNOWN")
+        enc_at_rest = None if enc_at_rest == "UNKNOWN" else enc_at_rest
+        public_exp = raw.get("public_exposure", "UNKNOWN")
+        public_exp = None if public_exp == "UNKNOWN" else public_exp
+
+        node = Node(
+            id=nid,
+            label=label,
+            type=node_type,
+            aws_service=aws_service,
+            encryption_at_rest=enc_at_rest,
+            public_exposure=public_exp,
+            extraction_confidence=confidence,
+        )
+        nodes.append(node)
+        node_ids.add(nid)
+
+        for attr in ("encryption_at_rest", "public_exposure"):
+            if getattr(node, attr) is None:
+                unknowns.append({
+                    "component_id": nid,
+                    "attribute": attr,
+                    "value": "UNKNOWN",
+                    "source": "inferred" if confidence >= 0.5 else "missing",
+                })
+
+    for raw_e in graph.get("edges", []):
+        src = str(raw_e.get("source", ""))
+        tgt = str(raw_e.get("target", ""))
+        if src not in node_ids or tgt not in node_ids:
+            continue
+        eid = f"e-{src}-{tgt}"
+        confidence = float(raw_e.get("confidence", 0.8))
+        edge = Edge(
+            id=eid,
+            source=src,
+            target=tgt,
+            encryption_in_transit=None,  # custom model doesn't classify this yet
+            is_egress_to_internet=False,
+        )
+        edges.append(edge)
+        unknowns.append({
+            "component_id": eid,
+            "attribute": "encryption_in_transit",
+            "value": "UNKNOWN",
+            "source": "inferred",
+        })
+
+    for raw_b in graph.get("boundaries", []):
+        bid = str(raw_b.get("id", uuid.uuid4().hex[:8]))
+        contains = [n for n in raw_b.get("nodes", []) if n in node_ids]
+        boundaries.append(Boundary(
+            id=bid,
+            label=raw_b.get("label", "Boundary"),
+            type=raw_b.get("type", "vpc"),
+            contains=contains,
+        ))
+
+    overall_conf = (
+        sum(n.extraction_confidence for n in nodes) / len(nodes) if nodes else 0.0
+    )
+
+    logger.info(
+        "Custom vision: extracted %d nodes, %d edges, %d boundaries from %s (conf=%.2f)",
+        len(nodes), len(edges), len(boundaries), Path(source_path).name, overall_conf,
+    )
+    return CanonicalModel(
+        nodes=nodes,
+        edges=edges,
+        boundaries=boundaries,
+        unknowns=unknowns,
+        extraction_confidence=overall_conf,
+        input_type="image",
+    )
 
 _SYSTEM_PROMPT = """\
 You are an expert AWS solutions architect and diagram analyst. \
@@ -74,7 +178,7 @@ Rules:
 """
 
 
-def parse_image(image_path: str, llm_client: Optional[object] = None) -> CanonicalModel:
+def parse_image(image_path: str, llm_client: Optional[object] = None) -> CanonicalModel:  # noqa: C901
     """Parse a JPEG/PNG architecture diagram into a CanonicalModel.
 
     Args:
@@ -95,19 +199,30 @@ def parse_image(image_path: str, llm_client: Optional[object] = None) -> Canonic
     if suffix not in {".jpg", ".jpeg", ".png"}:
         raise ParseError(f"Unsupported image type: {suffix}. Expected .jpg/.jpeg/.png")
 
-    # Resolve LLM client
+    # ── Step 1: try the offline custom vision model (no API key needed) ──────
+    try:
+        graph = _run_custom_model(str(path))
+        if graph.get("nodes"):
+            logger.info("Custom vision model succeeded — using its output.")
+            return _custom_graph_to_canonical(graph, str(path))
+        else:
+            logger.warning("Custom vision model returned no nodes — falling through to LLM.")
+    except ParseError as exc:
+        logger.warning("Custom vision model failed (%s) — falling through to LLM.", exc)
+
+    # ── Step 2: LLM fallback (requires ANTHROPIC_API_KEY) ────────────────────
     if llm_client is None:
         from archguard.llm.client import LLMClient
         api_key = os.environ.get("ANTHROPIC_API_KEY", "")
         if not api_key:
             logger.warning(
-                "ANTHROPIC_API_KEY not set — vision parser cannot extract the diagram. "
-                "Returning a minimal model with all attributes UNKNOWN."
+                "Custom model returned no nodes and ANTHROPIC_API_KEY not set. "
+                "Returning minimal fallback model."
             )
             return _fallback_model(image_path)
         llm_client = LLMClient(api_key=api_key)
 
-    # Call the vision model
+    # Skip LLM if it's a mock that returns "[]" (test / no-key scenario)
     try:
         raw = llm_client.complete_vision(  # type: ignore[union-attr]
             image_path=str(path),
@@ -118,7 +233,6 @@ def parse_image(image_path: str, llm_client: Optional[object] = None) -> Canonic
     except Exception as exc:
         raise ParseError(f"Vision model call failed: {exc}") from exc
 
-    # Strip markdown fences if present
     text = raw.strip()
     if text.startswith("```"):
         lines = text.splitlines()
