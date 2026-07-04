@@ -1,4 +1,4 @@
-"""ArchGuard Streamlit UI — submit a draw.io diagram and view the verdict."""
+"""ArchGuard Streamlit UI — submit architecture diagrams and view verdicts."""
 
 import json
 import os
@@ -40,7 +40,6 @@ SEVERITY_EMOJI = {
     "LOW": "🔵",
     "INFO": "⚪",
 }
-
 
 _DEMO_VULNERABLE_RESPONSE = json.dumps({
     "nodes": [
@@ -110,7 +109,6 @@ _DEMO_SECURE_RESPONSE = json.dumps({
 
 
 def _demo_mock_response(filename: str) -> str:
-    """Return a realistic pre-built response so the full pipeline runs without an API key."""
     name = Path(filename).stem.lower()
     if "secure" in name:
         return _DEMO_SECURE_RESPONSE
@@ -127,7 +125,6 @@ def run_review(diagram_bytes: bytes, filename: str) -> dict:
     if api_key:
         llm_client = LLMClient(api_key=api_key)
     elif ext in {".jpg", ".jpeg", ".png"}:
-        # No API key — use demo response so the pipeline still produces real findings
         llm_client = LLMClient.create_mock(response=_demo_mock_response(filename))
     else:
         llm_client = LLMClient.create_mock(response="[]")
@@ -139,8 +136,7 @@ def run_review(diagram_bytes: bytes, filename: str) -> dict:
         "all_findings": [],
         "errors": [],
     }
-    result = graph.invoke(initial)
-    return result
+    return graph.invoke(initial)
 
 
 # ── Session state ────────────────────────────────────────────────────────────
@@ -162,10 +158,83 @@ def go_to(stage: str) -> None:
 
 
 # ── Sidebar ──────────────────────────────────────────────────────────────────
+def render_result(filename: str, result: dict):
+    """Render the pipeline result for a single diagram."""
+    scoring = result.get("scoring_result")
+    verdict = scoring.verdict if scoring else None
+    score = scoring.score if scoring else 0
+    gate = result.get("gate_decision", "unknown")
+    findings = [
+        {
+            "id": f.id,
+            "title": f.title,
+            "severity": f.severity.value if hasattr(f.severity, "value") else f.severity,
+            "category": f.category,
+            "affected_components": f.affected_components,
+            "controls": f.controls,
+            "evidence": f.evidence,
+            "recommendation": getattr(f, "recommendation", ""),
+            "confidence": f.confidence,
+        }
+        for f in (result.get("deduplicated_findings") or [])
+    ]
+
+    color = VERDICT_COLOR.get(verdict, "grey")
+    verdict_label = verdict.value if verdict and hasattr(verdict, "value") else str(verdict or "UNKNOWN")
+
+    st.markdown(
+        f"<h3 style='color:{color}'>{verdict_label} &nbsp; (score {score}/100) &nbsp; gate: {gate}</h3>",
+        unsafe_allow_html=True,
+    )
+
+    scores = result.get("scores", {})
+    if scores:
+        cols = st.columns(min(len(scores), 4))
+        for i, (k, v) in enumerate(scores.items()):
+            if k == "overall":
+                continue
+            with cols[i % len(cols)]:
+                st.metric(k.replace("_", " ").title(), f"{v}/100")
+
+    st.markdown(f"**Findings ({len(findings)})**")
+    if not findings:
+        st.success("No findings — design looks clean.")
+    else:
+        for f_item in sorted(findings, key=lambda x: ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"].index(x.get("severity", "INFO"))):
+            sev = f_item.get("severity", "INFO")
+            emoji = SEVERITY_EMOJI.get(sev, "⚪")
+            with st.expander(f"{emoji} [{sev}] {f_item.get('title', f_item.get('id', ''))}"):
+                st.markdown(f"**Evidence:** {f_item.get('evidence', '—')}")
+                rec = f_item.get("recommendation", "")
+                if rec:
+                    st.info(f"**Recommendation:** {rec}")
+                controls = f_item.get("controls", [])
+                if controls:
+                    st.markdown(f"**Controls:** `{'`, `'.join(controls)}`")
+                components = f_item.get("affected_components", [])
+                if components:
+                    st.markdown(f"**Components:** {', '.join(components)}")
+                st.markdown(f"**Confidence:** {f_item.get('confidence', 1.0):.0%}")
+
+    with st.expander("Raw verdict JSON"):
+        safe = {
+            k: (v.value if hasattr(v, "value") else v)
+            for k, v in result.items()
+            if k not in ("canonical_model",)
+        }
+        st.json(safe)
+
+
+# ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.title("🛡️ ArchGuard")
     st.caption("AWS Architecture Validation Pipeline")
     st.divider()
+<<<<<<< HEAD
+=======
+    st.markdown("**Upload** one or more diagrams and click **Run Review** to validate against the AWS Well-Architected Framework.")
+    st.divider()
+>>>>>>> 7759adbce1c1b77e7ed8fef4c8f1fafd49f15ef1
     st.markdown("**Verdict legend**")
     st.markdown("🟢 PASS — No critical/high issues")
     st.markdown("🟡 PASS WITH CONDITIONS — No critical; highs present")
@@ -271,6 +340,25 @@ elif st.session_state.stage == "upload":
         st.success(f"Loaded: **{uploaded.name}** ({len(uploaded.getvalue()):,} bytes)")
         if st.button("▶ Run Review", type="primary"):
             with st.spinner("Running ArchGuard pipeline…"):
+# ── Main ──────────────────────────────────────────────────────────────────────
+st.header("Architecture Review")
+
+uploaded_files = st.file_uploader(
+    "Upload architecture diagrams",
+    type=["drawio", "xml", "jpg", "jpeg", "png"],
+    accept_multiple_files=True,
+    help="draw.io/XML parsed deterministically. JPEG/PNG use the offline vision model.",
+)
+
+if uploaded_files:
+    st.info(f"{len(uploaded_files)} file(s) loaded — click **Run Review** to analyse all.")
+
+    if st.button("▶ Run Review", type="primary"):
+        for uploaded in uploaded_files:
+            st.divider()
+            st.subheader(f"📄 {uploaded.name}  ({len(uploaded.getvalue()):,} bytes)")
+
+            with st.spinner(f"Running pipeline for {uploaded.name}…"):
                 try:
                     result = run_review(uploaded.getvalue(), uploaded.name)
                 except Exception as exc:
@@ -402,3 +490,14 @@ elif st.session_state.stage == "results":
             st.rerun()
     with c2:
         st.button("← Back", on_click=lambda: go_to("upload"))
+                    continue
+
+            render_result(uploaded.name, result)
+
+        st.divider()
+        st.success(f"Completed review of {len(uploaded_files)} diagram(s).")
+else:
+    st.info(
+        "Upload one or more `.drawio` / `.xml` / `.jpg` / `.png` diagrams to get started. "
+        "Sample fixtures are in `tests/fixtures/`."
+    )

@@ -54,6 +54,7 @@ def _make_finding(
         affected_components=affected,
         controls=controls,
         evidence=evidence,
+        recommendation=rule.get("recommendation", ""),
         rule_pack=pack_id,
         rule_id=rule_id,
         source_agent="a2_well_architected",
