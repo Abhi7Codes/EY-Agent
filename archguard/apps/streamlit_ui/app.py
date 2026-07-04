@@ -304,6 +304,22 @@ elif st.session_state.stage == "results":
         for f in (result.get("deduplicated_findings") or [])
     ]
 
+    # ── Control code → plain-English description lookup ───────────────────
+    CONTROL_DESCRIPTIONS = {
+    # ── CIS AWS Foundations Benchmark (verified, public standard) ──
+    "CIS-AWS-1.19": "Ensure IAM policies are attached only to groups or roles, not users directly",
+    "CIS-AWS-2.3.2": "Ensure RDS instances are not publicly accessible",
+    "CIS-AWS-2.6": "Ensure S3 bucket access logging is enabled on the CloudTrail S3 bucket",
+
+    # ── WAF-SEC-xxx 
+    "WAF-SEC-001": "Enable encryption at rest for all datastores",
+    "WAF-SEC-008": "Restrict public network exposure to internet-facing resources only",
+    "WAF-SEC-010": "Place resources inside a VPC with security groups restricting access",
+    "WAF-SEC-003": "TODO: not yet defined",
+}
+    def describe_control(code: str) -> str:
+        return CONTROL_DESCRIPTIONS.get(code, "No description available for this control")
+
     # ── Verdict banner ────────────────────────────────────────────────────
     color = VERDICT_COLOR.get(verdict, "grey")
     verdict_label = verdict.value if verdict and hasattr(verdict, "value") else str(verdict or "UNKNOWN")
@@ -325,54 +341,46 @@ elif st.session_state.stage == "results":
 
     st.divider()
 
-    # ── Components | Risks | Solutions (matches the sketch's three columns) ─
-    st.subheader("Components / Risks / Solutions")
-    comp_col, risk_col, soln_col = st.columns(3)
-
-    all_components = sorted({c for f in findings for c in f.get("affected_components", [])})
-    with comp_col:
-        st.markdown("**Components**")
-        if all_components:
-            for c in all_components:
-                st.markdown(f"- {c}")
-        else:
-            st.caption("—")
+    # ── Findings, one clean card per finding ───────────────────────────────
+    st.subheader("Findings")
 
     sorted_findings = sorted(
         findings,
         key=lambda x: ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"].index(x.get("severity", "INFO")),
     )
-    with risk_col:
-        st.markdown("**Risks**")
-        if sorted_findings:
-            for i, f_item in enumerate(sorted_findings, start=1):
-                sev = f_item.get("severity", "INFO")
-                emoji = SEVERITY_EMOJI.get(sev, "⚪")
-                with st.expander(f"{i}. {emoji} [{sev}] {f_item.get('title', f_item.get('id', ''))}"):
-                    st.markdown(f"**Evidence:** {f_item.get('evidence', '—')}")
-                    rec = f_item.get("recommendation", "")
-                    if rec:
-                        st.info(f"**Recommendation:** {rec}")
-                    if f_item.get("affected_components"):
-                        st.markdown(f"**Components:** {', '.join(f_item['affected_components'])}")
-                    st.markdown(f"**Confidence:** {f_item.get('confidence', 1.0):.0%}")
-        else:
-            st.success("No risks — design looks clean.")
 
-    with soln_col:
-        st.markdown("**Solutions**")
-        if sorted_findings:
-            for i, f_item in enumerate(sorted_findings, start=1):
+    if sorted_findings:
+        for i, f_item in enumerate(sorted_findings, start=1):
+            sev = f_item.get("severity", "INFO")
+            emoji = SEVERITY_EMOJI.get(sev, "⚪")
+            title = f_item.get("title", f_item.get("id", ""))
+
+            with st.container(border=True):
+                st.markdown(f"##### {emoji} {i}. [{sev}] {title}")
+
+                # Components
+                comps = f_item.get("affected_components", [])
+                if comps:
+                    st.markdown(f"**Components:** {', '.join(comps)}")
+
+                # Risk
+                st.markdown(f"**Risk:** {f_item.get('evidence', '—')}")
+
+                # Control codes — why it was flagged
                 controls = f_item.get("controls", [])
                 if controls:
-                    st.markdown(f"{i}. `{'`, `'.join(controls)}`")
-            best = sorted_findings[0]
-            if best.get("controls"):
-                st.divider()
-                st.markdown("✅ **Best solution / recommended:**")
-                st.markdown(f"`{'`, `'.join(best['controls'])}`")
-        else:
-            st.caption("—")
+                    st.markdown("**Flagged by:**")
+                    for c in controls:
+                        st.markdown(f"- `{c}` — {describe_control(c)}")
+
+                # Recommendation
+                rec = f_item.get("recommendation", "")
+                if rec:
+                    st.info(f"**Recommendation:** {rec}")
+
+                st.caption(f"Confidence: {f_item.get('confidence', 1.0):.0%}")
+    else:
+        st.success("No risks — design looks clean.")
 
     st.divider()
 
