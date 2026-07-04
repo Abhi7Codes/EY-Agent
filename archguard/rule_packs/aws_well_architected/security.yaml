@@ -12,6 +12,7 @@ rules:
     check_aws_services: [rds]
     condition: "must be false"
     evidence_template: "Node {node_id} ({label}) has public_exposure={value}"
+    recommendation: "Disable public accessibility on the RDS instance (set 'Publicly Accessible' to No). Move the instance into a private subnet and use a bastion host or VPN for administrative access."
     reference: "AWS Well-Architected — Security Pillar: Data Protection, SEC07-BP01"
     controls:
       - "WAF-SEC-001"
@@ -26,6 +27,7 @@ rules:
     check_aws_services: [rds, s3, dynamodb, elasticache, redshift]
     condition: "must be true"
     evidence_template: "Node {node_id} ({label}) has encryption_at_rest={value}"
+    recommendation: "Enable encryption at rest using AWS KMS. For RDS: enable storage encryption when creating the instance (or snapshot and restore with encryption). For DynamoDB: encryption is enabled by default — verify the table uses AWS-managed or customer-managed KMS key."
     reference: "AWS Well-Architected — Security Pillar: Data Protection, SEC08-BP01"
     controls:
       - "WAF-SEC-002"
@@ -39,6 +41,7 @@ rules:
     check_edge_types: [all]
     condition: "must be true"
     evidence_template: "Edge {edge_id} ({source} → {target}) has encryption_in_transit={value}"
+    recommendation: "Replace all HTTP connections with HTTPS (port 443) and all plain TCP/JDBC connections with TLS. For ALB: configure an HTTPS listener with an ACM certificate. For RDS: set 'rds.force_ssl=1' in the parameter group."
     reference: "AWS Well-Architected — Security Pillar: Data Protection, SEC09-BP01"
     controls:
       - "WAF-SEC-003"
@@ -52,6 +55,7 @@ rules:
     check_edge_types: [all]
     condition: "internet must not connect directly to datastore"
     evidence_template: "Direct internet path to datastore: {source} → {target}"
+    recommendation: "Remove the direct internet→database path. Place the database in a private subnet with no internet gateway route. Route traffic through an application tier (EC2/Lambda) or use an AWS PrivateLink/VPC endpoint. Apply Security Group rules to allow inbound only from the app tier."
     reference: "AWS Well-Architected — Security Pillar: Infrastructure Protection, SEC05-BP01"
     controls:
       - "WAF-SEC-004"
@@ -66,6 +70,7 @@ rules:
     check_aws_services: [s3]
     condition: "must be true"
     evidence_template: "S3 bucket {node_id} ({label}) does not have encryption_at_rest enabled"
+    recommendation: "Enable default encryption on the S3 bucket using SSE-S3 (AES-256) or SSE-KMS. In the AWS Console: go to the bucket → Properties → Default encryption → Enable. Apply a bucket policy to deny uploads without server-side encryption (s3:x-amz-server-side-encryption condition)."
     reference: "AWS Well-Architected — Security Pillar: Data Protection, SEC08-BP02"
     controls:
       - "WAF-SEC-005"
@@ -79,6 +84,7 @@ rules:
     check_node_types: [datastore, storage]
     condition: "unknown must be flagged"
     evidence_template: "Node {node_id} ({label}) has UNKNOWN encryption_at_rest — failing closed per AI_RULES.md"
+    recommendation: "Explicitly confirm and document whether encryption at rest is enabled on this component. If uncertain, assume unencrypted and enable AWS KMS encryption. Update the architecture diagram to clearly label the encryption status of all datastores."
     reference: "AWS Well-Architected — Security Pillar: SEC08-BP01 (fail-closed interpretation)"
     controls:
       - "WAF-SEC-006"
@@ -91,6 +97,7 @@ rules:
     check_node_types: [datastore]
     condition: "unknown must be flagged"
     evidence_template: "Node {node_id} ({label}) has UNKNOWN public_exposure — failing closed per AI_RULES.md"
+    recommendation: "Explicitly confirm whether this datastore is publicly accessible. Verify the subnet route table has no internet gateway route, the Security Group allows inbound only from trusted sources, and RDS 'Publicly Accessible' is set to No. Update the diagram to clearly show network placement."
     reference: "AWS Well-Architected — Security Pillar: SEC05-BP01 (fail-closed interpretation)"
     controls:
       - "WAF-SEC-007"
@@ -104,6 +111,7 @@ rules:
     check_aws_services: [ec2, ecs, lambda, eks]
     condition: "must not be null"
     evidence_template: "Compute node {node_id} ({label}) has no IAM role assigned"
+    recommendation: "Assign an IAM Instance Profile (EC2) or Execution Role (Lambda/ECS/EKS) following least-privilege principles. Create a role with only the permissions the service needs, attach it to the resource, and remove any hard-coded credentials from the application code or environment variables."
     reference: "AWS Well-Architected — Security Pillar: Identity and Access Management, SEC02-BP04"
     controls:
       - "WAF-SEC-008"
@@ -117,6 +125,7 @@ rules:
     check_edge_types: [all]
     condition: "must be reviewed"
     evidence_template: "Edge {edge_id} ({source} → {target}) is a cross-account data flow"
+    recommendation: "Document and peer-review all cross-account data flows. Use IAM resource-based policies or AWS Resource Access Manager (RAM) to explicitly grant cross-account access. Enable AWS CloudTrail in all accounts to audit access. Consider using AWS Organizations SCPs to restrict unintended cross-account paths."
     reference: "AWS Well-Architected — Security Pillar: Infrastructure Protection, SEC05-BP03"
     controls:
       - "WAF-SEC-009"
@@ -129,6 +138,7 @@ rules:
     check_node_types: [datastore]
     condition: "must be inside a network boundary"
     evidence_template: "Datastore {node_id} ({label}) is not inside any VPC/subnet/security-group boundary"
+    recommendation: "Place the datastore inside a private subnet within a VPC. Attach a Security Group that allows inbound traffic only from the application tier's Security Group (not from 0.0.0.0/0). Ensure the subnet's route table has no internet gateway route."
     reference: "AWS Well-Architected — Security Pillar: Infrastructure Protection, SEC05-BP02"
     controls:
       - "WAF-SEC-010"

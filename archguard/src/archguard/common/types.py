@@ -34,6 +34,7 @@ class Finding:
     affected_components: List[str] = field(default_factory=list)
     controls: List[str] = field(default_factory=list)  # e.g. ["CIS-2.3.2"]
     evidence: str = ""
+    recommendation: str = ""
     confidence: float = 1.0
     rule_pack: str = ""  # which pack this came from
     rule_id: str = ""  # specific rule within that pack
@@ -48,6 +49,7 @@ class Finding:
             "affected_components": self.affected_components,
             "controls": self.controls,
             "evidence": self.evidence,
+            "recommendation": self.recommendation,
             "confidence": self.confidence,
             "rule_pack": self.rule_pack,
             "rule_id": self.rule_id,
